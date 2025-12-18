@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Markdown 转 Word (带背景图工具)</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/docx@7.1.0/build/index.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+
+    <style>
+        body { background-color: #f8f9fa; padding: 20px; }
+        .preview-box {
+            border: 1px solid #ddd;
+            background: white;
+            min-height: 400px;
+            padding: 20px;
+            margin-top: 10px;
+        }
+        #bg-preview {
+            max-width: 100%;
+            height: auto;
+            border: 1px dashed #ccc;
+            display: none;
+            margin-bottom: 10px;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="row">
+        <div class="col-md-12 text-center mb-4">
+            <h2>📝 Markdown 转 Word 工具 (带底图)</h2>
+            <p class="text-muted">上传 A4 图片作为背景，输入 Markdown，一键生成 Docx</p>
+        </div>
+    </div>
+
+    <div class="row">
+        <div class="col-md-6">
+            <div class="card p-3 mb-3">
+                <h5 class="card-title">1. 设置背景图 (A4)</h5>
+                <input type="file" id="bgInput" class="form-control" accept="image/*">
+                <small class="text-muted">建议尺寸: 1240 x 1754 px (150dpi) 或更高</small>
+                <img id="bg-preview" class="mt-2" src="" alt="背景预览">
+            </div>
+
+            <div class="card p-3">
+                <h5 class="card-title">2. 输入 Markdown 内容</h5>
+                <textarea id="mdInput" class="form-control" rows="15" placeholder="# 标题&#10;&#10;这里输入正文..."># 示例文档
+
+这是一个带有自定义背景的 Word 文档。
+
+## 子标题
+
+* 列表项 1
+* 列表项 2
+
+你可以在左侧上传公司的信纸背景图。
+</textarea>
+            </div>
+            
+            <button onclick="generateDocx()" class="btn btn-primary w-100 mt-3 btn-lg">📥 生成并下载 Word 文档</button>
+        </div>
+
+        <div class="col-md-6">
+            <div class="card p-3 h-100">
+                <h5 class="card-title">内容预览</h5>
+                <div id="htmlPreview" class="preview-box"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // 实时预览 Markdown
+    document.getElementById('mdInput').addEventListener('input', function() {
+        document.getElementById('htmlPreview').innerHTML = marked.parse(this.value);
+    });
+    // 初始化预览
+    document.getElementById('htmlPreview').innerHTML = marked.parse(document.getElementById('mdInput').value);
+
+    // 背景图处理
+    let bgImageBuffer = null;
+    document.getElementById('bgInput').addEventListener('change', function(e) {
+        const file = e.target.files[0];
+        if (!file) return;
+
+        // 预览图片
+        const readerUrl = new FileReader();
+        readerUrl.onload = function(e) {
+            const img = document.getElementById('bg-preview');
+            img.src = e.target.result;
+            img.style.display = 'block';
+        };
+        readerUrl.readAsDataURL(file);
+
+        // 读取为 ArrayBuffer 供 docx.js 使用
+        const readerBuffer = new FileReader();
+        readerBuffer.onload = function(e) {
+            bgImageBuffer = e.target.result;
+        };
+        readerBuffer.readAsArrayBuffer(file);
+    });
+
+    // 核心函数：生成 Word
+    async function generateDocx() {
+        const { Document, Packer, Paragraph, TextRun, HeadingLevel, ImageRun, Header, HorizontalPositionRelativeFrom, VerticalPositionRelativeFrom } = docx;
+
+        const mdText = document.getElementById('mdInput').value;
+        const tokens = marked.lexer(mdText); // 解析 Markdown 结构
+        
+        const docChildren = [];
+
+        // 将 Markdown token 转换为 docx 对象 (简化版，支持标题、段落、列表)
+        tokens.forEach(token => {
+            if (token.type === 'heading') {
+                const level = token.depth === 1 ? HeadingLevel.HEADING_1 : HeadingLevel.HEADING_2;
+                docChildren.push(new Paragraph({
+                    text: token.text,
+                    heading: level,
+                    spacing: { before: 200, after: 100 }
+                }));
+            } else if (token.type === 'paragraph') {
+                docChildren.push(new Paragraph({
+                    children: [new TextRun(token.text)],
+                    spacing: { before: 100, after: 100 }
+                }));
+            } else if (token.type === 'list') {
+                token.items.forEach(item => {
+                    docChildren.push(new Paragraph({
+                        text: item.text,
+                        bullet: { level: 0 } // 简单的无序列表
+                    }));
+                });
+            } else if (token.type === 'space') {
+                // 忽略空白
+            }
+        });
+
+        // 构造页眉背景图配置
+        const headersConfig = {};
+        if (bgImageBuffer) {
+            headersConfig.default = new Header({
+                children: [
+                    new Paragraph({
+                        children: [
+                            new ImageRun({
+                                data: bgImageBuffer,
+                                transformation: {
+                                    width: 794, // A4 宽度 (px)
+                                    height: 1123 // A4 高度 (px)
+                                },
+                                floating: {
+                                    horizontalPosition: {
+                                        relative: HorizontalPositionRelativeFrom.PAGE,
+                                        offset: 0,
+                                    },
+                                    verticalPosition: {
+                                        relative: VerticalPositionRelativeFrom.PAGE,
+                                        offset: 0,
+                                    },
+                                    behindDocument: true, // 关键：置于底层
+                                },
+                            }),
+                        ],
+                    }),
+                ],
+            });
+        }
+
+        // 创建文档
+        const doc = new Document({
+            sections: [{
+                properties: {
+                    page: {
+                        margin: {
+                            top: 1440, // 1 inch = 1440 twips (根据你的底图留白调整)
+                            right: 1440,
+                            bottom: 1440,
+                            left: 1440,
+                        },
+                    },
+                },
+                headers: headersConfig, // 应用带背景的页眉
+                children: docChildren,
+            }],
+        });
+
+        // 打包并下载
+        Packer.toBlob(doc).then(blob => {
+            saveAs(blob, "Generated_Doc.docx");
+        });
+    }
+</script>
+
+</body>
+</html>
